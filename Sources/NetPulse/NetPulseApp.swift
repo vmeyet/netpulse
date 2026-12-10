@@ -73,6 +73,8 @@ struct DropdownView: View {
                 if tester.isRunning {
                     ProgressView().controlSize(.small)
                     Text("Testing…").font(.caption).foregroundStyle(.secondary)
+                } else if let refusal = tester.refusal {
+                    Text(refusal.message(at: Date())).font(.caption).foregroundStyle(.orange)
                 } else {
                     Text("Stopped").font(.caption).foregroundStyle(.secondary)
                 }
