@@ -69,14 +69,15 @@ Services live in `~/.config/netpulse/services.json`. The app writes it when you 
 
 ## How it works
 
-- **Speed:** 6 parallel downloads from Cloudflare's speed endpoint, sampled every 0.2 s and smoothed.
+- **Speed:** 6 parallel downloads from Cloudflare's speed endpoint, sampled every 0.2 s and smoothed. The first second (TCP ramp-up) is left out of the reading.
 - **Status:** each service's public status API is polled when the dropdown opens.
 
 ## Privacy & notes
 
 - **No tracking, no analytics.** NetPulse only talks to the services below.
 - **Favicons come from DuckDuckGo** (`icons.duckduckgo.com`), so the hosts of the services you track are sent to it.
-- **The speed test uses real bandwidth.** It downloads from Cloudflare's undocumented `speed.cloudflare.com/__down` endpoint, which may change or stop working. Each test stops after 15 seconds, or sooner when you close the dropdown. On a fast link that can still be a few hundred MB, so mind metered connections.
+- **The speed test uses real bandwidth.** It downloads from Cloudflare's undocumented `speed.cloudflare.com/__down` endpoint, which may change or stop working. Each test stops after 15 seconds or 400 MB, or sooner when you close the dropdown, so mind metered connections.
+- **Cloudflare can rate-limit you.** After too much data in a short window it refuses tests for about an hour. NetPulse then stops, keeps the last reading and shows `Rate-limited · retry in N min` instead of testing again.
 
 ## License
 
