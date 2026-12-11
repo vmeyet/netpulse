@@ -25,20 +25,21 @@ struct ServerRefusalTests {
     }
 
     @Test(arguments: [
-        (0.0, "Rate-limited · retry in 60 min"),
-        (3540.5, "Rate-limited · retry in 1 min"),
-        (3600.0, "Server refused the test"),
+        (0.0, "Server refused · retry in 60:00"),
+        (3540.5, "Server refused · retry in 1:00"),
+        (3599.2, "Server refused · retry in 0:01"),
+        (3600.0, "Server ready · reopen to test"),
     ])
-    func rateLimitMessageCountsDownMinutes(elapsed: TimeInterval, expected: String) throws {
+    func refusalMessageCountsDownToRetry(elapsed: TimeInterval, expected: String) throws {
         let refusal = try #require(ServerRefusal(response(status: 429, retryAfter: "3600"), receivedAt: now))
         #expect(refusal.message(at: now.addingTimeInterval(elapsed)) == expected)
     }
 
     @Test(arguments: [nil, "Wed, 21 Oct 2026 07:28:00 GMT"])
-    func refusalWithoutRetrySecondsNeverBlocks(retryAfter: String?) throws {
+    func refusalWithoutRetrySecondsBlocksForDefaultCooldown(retryAfter: String?) throws {
         let refusal = try #require(ServerRefusal(response(status: 503, retryAfter: retryAfter), receivedAt: now))
-        #expect(!refusal.blocksTest(at: now))
-        #expect(refusal.message(at: now) == "Server refused the test")
+        #expect(refusal.blocksTest(at: now.addingTimeInterval(ServerRefusal.defaultCooldown - 1)))
+        #expect(!refusal.blocksTest(at: now.addingTimeInterval(ServerRefusal.defaultCooldown)))
     }
 }
 

@@ -16,8 +16,8 @@ struct NetPulseApp: App {
         MenuBarExtra {
             DropdownView(tester: tester, monitor: monitor)
         } label: {
-            if tester.isRunning || tester.mbps > 0 {
-                Text("\(Int(tester.mbps)) Mbps")
+            if tester.isRunning || tester.mbps != nil {
+                Text("\(reading(tester.mbps, format: "%.0f")) Mbps")
             } else {
                 Image(systemName: "speedometer")
             }
@@ -25,6 +25,10 @@ struct NetPulseApp: App {
         // .window runs a real SwiftUI view and lets us detect open/close.
         .menuBarExtraStyle(.window)
     }
+}
+
+private func reading(_ mbps: Double?, format: String) -> String {
+    mbps.map { String(format: format, $0) } ?? "—"
 }
 
 struct DropdownView: View {
@@ -40,7 +44,7 @@ struct DropdownView: View {
             }
 
             VStack(spacing: 2) {
-                Text(String(format: "%.1f", tester.mbps))
+                Text(reading(tester.mbps, format: "%.1f"))
                     .font(.system(size: 46, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -50,12 +54,11 @@ struct DropdownView: View {
             }
 
             // Scaled against peak so the bar stays lively on any link.
-            ProgressView(value: min(tester.mbps, max(tester.peakMbps, 1)),
-                         total: max(tester.peakMbps, 1))
+            ProgressView(value: min(tester.mbps ?? 0, barTotal), total: barTotal)
                 .tint(.green)
 
             HStack {
-                Label(String(format: "peak %.0f", tester.peakMbps), systemImage: "arrow.up.forward")
+                Label("peak \(reading(tester.peakMbps, format: "%.0f"))", systemImage: "arrow.up.forward")
                 Spacer()
                 Label(String(format: "%.0f MB", Double(tester.bytesDownloaded) / 1_000_000),
                       systemImage: "arrow.down.circle")
@@ -74,7 +77,9 @@ struct DropdownView: View {
                     ProgressView().controlSize(.small)
                     Text("Testing…").font(.caption).foregroundStyle(.secondary)
                 } else if let refusal = tester.refusal {
-                    Text(refusal.message(at: Date())).font(.caption).foregroundStyle(.orange)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(refusal.message(at: context.date)).font(.caption).foregroundStyle(.orange)
+                    }
                 } else {
                     Text("Stopped").font(.caption).foregroundStyle(.secondary)
                 }
@@ -86,10 +91,19 @@ struct DropdownView: View {
         }
         .padding(16)
         .frame(width: 300)
-        .onAppear {
+        .onPopupToggle(popupToggled)
+    }
+
+    private var barTotal: Double {
+        max(tester.peakMbps ?? 0, 1)
+    }
+
+    private func popupToggled(isOpen: Bool) {
+        if isOpen {
             tester.start()
             Task { await monitor.refresh() }
+        } else {
+            tester.stop()
         }
-        .onDisappear { tester.stop() }
     }
 }

@@ -27,16 +27,16 @@ private final class ByteCounter: Sendable {
 
 @MainActor
 final class SpeedTester: NSObject, ObservableObject {
-    @Published var mbps: Double = 0
-    @Published var peakMbps: Double = 0
-    @Published var isRunning = false
-    @Published var bytesDownloaded: Int = 0
+    @Published private(set) var isRunning = false
+    @Published private(set) var bytesDownloaded: Int = 0
     @Published private(set) var refusal: ServerRefusal?
+    @Published private var meter = SpeedTester.freshMeter
+
+    var mbps: Double? { isRunning ? meter.liveMbps : meter.resultMbps }
+    var peakMbps: Double? { meter.peakMbps }
 
     private let connections = 6
     private let maxDuration: TimeInterval = 15
-    // TCP ramp-up would under-read short tests on fast links.
-    private let rampUp: TimeInterval = 1
     private let retryDelay: Duration = .seconds(1)
     // Cloudflare stalls on requests over ~25 MB.
     private static let chunkBytes = 25_000_000
@@ -44,15 +44,14 @@ final class SpeedTester: NSObject, ObservableObject {
     private static let maxBytes = 400_000_000
     private static let chunkURL = URL(string: "https://speed.cloudflare.com/__down?bytes=\(chunkBytes)")!
     private static let fullBudget = ChunkBudget(maxBytes: maxBytes, chunkBytes: chunkBytes)
+    // TCP ramp-up would under-read short tests on fast links.
+    private static let freshMeter = ThroughputMeter(rampUp: 1, window: 2)
 
     private let counter = ByteCounter()
     private var session: URLSession?
     private var budget = SpeedTester.fullBudget
     private var sampler: Timer?
     private var startTime = Date()
-    private var lastSampleBytes = 0
-    private var lastSampleTime = Date()
-    private var hasReading = false
     private var activity: NSObjectProtocol?
 
     func start() {
@@ -60,9 +59,9 @@ final class SpeedTester: NSObject, ObservableObject {
         if let refusal, refusal.blocksTest(at: Date()) { return }
         refusal = nil
         isRunning = true
-        hasReading = false
         bytesDownloaded = 0
         budget = Self.fullBudget
+        meter = Self.freshMeter
 
         // Background menu-bar apps get throttled by App Nap, which starves the
         // download to a trickle. Hold a user-initiated activity for the test.
@@ -76,8 +75,6 @@ final class SpeedTester: NSObject, ObservableObject {
         for _ in 0..<connections { launchTask(on: session) }
 
         startTime = Date()
-        lastSampleBytes = 0
-        lastSampleTime = startTime
         startSampler()
     }
 
@@ -119,6 +116,7 @@ final class SpeedTester: NSObject, ObservableObject {
     private func finishTask(on session: URLSession, after error: Error?) async {
         guard session === self.session else { return }
         budget.finish()
+        if !budget.canLaunch { meter.endSteadyPhase(bytes: counter.read(), at: elapsed) }
         if budget.isSpent { return stop() }
         if error != nil { try? await Task.sleep(for: retryDelay) }
         guard isRunning, session === self.session else { return }
@@ -131,26 +129,16 @@ final class SpeedTester: NSObject, ObservableObject {
         self.refusal = refusal
     }
 
-    private func sample() {
-        let now = Date()
-        let totalBytes = counter.read()
-        let elapsed = now.timeIntervalSince(startTime)
-        if elapsed > rampUp {
-            record(bytes: totalBytes - lastSampleBytes, over: now.timeIntervalSince(lastSampleTime))
-        }
-        lastSampleBytes = totalBytes
-        lastSampleTime = now
-        bytesDownloaded = totalBytes
-
-        if elapsed >= maxDuration { stop() }
+    private var elapsed: TimeInterval {
+        Date().timeIntervalSince(startTime)
     }
 
-    private func record(bytes: Int, over seconds: TimeInterval) {
-        guard seconds > 0 else { return }
-        let instantMbps = Double(bytes) * 8 / seconds / 1_000_000
-        mbps = hasReading ? mbps * 0.7 + instantMbps * 0.3 : instantMbps
-        peakMbps = hasReading ? max(peakMbps, mbps) : mbps
-        hasReading = true
+    private func sample() {
+        let elapsed = self.elapsed
+        bytesDownloaded = counter.read()
+        meter.record(bytes: bytesDownloaded, at: elapsed)
+
+        if elapsed >= maxDuration { stop() }
     }
 }
 

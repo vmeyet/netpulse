@@ -1,26 +1,25 @@
 import Foundation
 
 struct ServerRefusal: Equatable {
-    let retryAt: Date?
+    // Retrying right away would only extend the rate limit.
+    static let defaultCooldown: TimeInterval = 5 * 60
+
+    let retryAt: Date
 
     init?(_ response: HTTPURLResponse, receivedAt now: Date) {
         guard !(200..<300).contains(response.statusCode) else { return nil }
         let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-        retryAt = seconds.map { now.addingTimeInterval($0) }
+        retryAt = now.addingTimeInterval(seconds ?? Self.defaultCooldown)
     }
 
     func blocksTest(at now: Date) -> Bool {
-        waitLeft(at: now) != nil
+        retryAt > now
     }
 
     func message(at now: Date) -> String {
-        guard let waitLeft = waitLeft(at: now) else { return "Server refused the test" }
-        return "Rate-limited · retry in \(Int((waitLeft / 60).rounded(.up))) min"
-    }
-
-    private func waitLeft(at now: Date) -> TimeInterval? {
-        guard let retryAt, retryAt > now else { return nil }
-        return retryAt.timeIntervalSince(now)
+        guard blocksTest(at: now) else { return "Server ready · reopen to test" }
+        let waitLeft = Duration.seconds(retryAt.timeIntervalSince(now).rounded(.up))
+        return "Server refused · retry in \(waitLeft.formatted(.time(pattern: .minuteSecond)))"
     }
 }
 
